@@ -22,6 +22,8 @@ set_global_assignment -name VERILOG_FILE ../src/sine_lut.v
 set_global_assignment -name VERILOG_FILE ../src/wave_gen.v
 set_global_assignment -name VERILOG_FILE ../src/note_rom.v
 set_global_assignment -name VERILOG_FILE ../src/i2s_tx.v
+set_global_assignment -name VERILOG_FILE ../src/receptor_ps2.v
+set_global_assignment -name VERILOG_FILE ../src/tradutor_teclas.v
 
 # Pinos que o projeto nao usa ficam como entrada solta (nao forcam nada na placa)
 set_global_assignment -name RESERVE_ALL_UNUSED_PINS "AS INPUT TRI-STATED"
@@ -81,6 +83,10 @@ set_location_assignment PIN_A5 -to AUD_DACLRCK
 set_location_assignment PIN_B5 -to AUD_DACDAT
 set_location_assignment PIN_B4 -to AUD_XCK
 set_location_assignment PIN_A4 -to AUD_BCLK
+
+# Teclado PS/2 (so escuta; os dois fios vem do conector PS/2 da DE1)
+set_location_assignment PIN_H15 -to PS2_CLK
+set_location_assignment PIN_J14 -to PS2_DAT
 
 # Linhas abaixo sao escritas pelo proprio Quartus ao salvar o projeto
 set_global_assignment -name LAST_QUARTUS_VERSION "13.0 SP1"

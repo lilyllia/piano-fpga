@@ -8,20 +8,23 @@
 //
 // CAMINHO DO SOM (de onde vem a nota ate sair no fone):
 //
-//   SW[7:0] --> notes --> synth_poly_core --> AUD_DACDAT --> codec WM8731 --> LINE OUT / fone
-//                          (poly_gen gera a amostra, i2s_tx manda bit a bit)
+//   SW[7:0] ----------+
+//                      OU --> notes --> synth_poly_core --> AUD_DACDAT --> codec WM8731 --> LINE OUT / fone
+//   teclado PS/2 --> receptor_ps2 --> tradutor_teclas --+   (poly_gen gera a amostra, i2s_tx manda bit a bit)
 //
 //   Antes de tocar, o i2c_config configura o codec (volume, formato do audio etc.).
 //
 // CONTROLES NA PLACA:
 //   SW[0..7] = teclas C4 D4 E4 F4 G4 A4 B4 C5 (varias podem ficar ligadas ao mesmo tempo)
+//   Teclado PS/2: A S D F G H J K tocam as mesmas 8 notas (as chaves continuam funcionando junto)
+//   SW[8]    = diagnostico: ligada, os LEDs vermelhos mostram o ULTIMO CODIGO recebido do teclado
 //   SW[9]    = chave mestre: desligada, nada toca
 //   KEY[2:1] = forma de onda, lida enquanto os botoes estao APERTADOS:
 //              nenhum = seno, so KEY1 = quadrada, so KEY2 = dente de serra, os dois = triangular
 //   KEY[0]   = reset (apertar reinicia tudo, inclusive a configuracao do codec)
 //
 // LEDS:
-//   LEDR[9:0] = espelho das chaves SW (aceso = chave ligada)
+//   LEDR[9:0] = espelho das chaves SW (aceso = chave ligada); com SW[8] ligada, LEDR[7:0] = ultimo codigo do teclado
 //   LEDG[0]   = codec configurado (o I2C terminou)
 //   LEDG[1]   = erro de ACK no I2C (o codec nao respondeu a algum byte)
 //
@@ -40,7 +43,9 @@ module de1_poly_top (
     input  wire        AUD_DACLRCK,  // relogio de canal gerado pelo codec (left-justified, LRP=0: 1 = esquerdo, 0 = direito)
     output wire        AUD_DACDAT,   // bits do audio que mandamos para o conversor (DAC)
     input  wire        AUD_ADCLRCK,  // entrada de microfone: nao usada, so declarada para o pinout ficar completo
-    input  wire        AUD_ADCDAT    // idem
+    input  wire        AUD_ADCDAT,   // idem
+    input  wire        PS2_CLK,      // teclado PS/2: relogio (gerado pelo teclado; a placa so escuta)
+    input  wire        PS2_DAT       // teclado PS/2: dados
 );
     // ---------------------------------------------------------------------------------
     // RESET: KEY[0] passa por 2 flip-flops antes de ser usado (sincronizador).
@@ -77,7 +82,29 @@ module de1_poly_top (
     // senao, todas as notas ficam desligadas (8'b0).
     // Qualquer nova fonte de notas (ex.: teclado PS/2) so precisa entrar nesta linha.
     // ---------------------------------------------------------------------------------
-    wire [7:0] notes = (SW[9] & done) ? SW[7:0] : 8'b0;
+    // Fontes de notas: as chaves e o teclado PS/2. O OU faz a nota tocar se a chave dela estiver ligada
+    // OU se a tecla dela estiver apertada; assim a demonstracao pelas chaves continua funcionando.
+    wire [7:0] teclas_ps2;
+    wire [7:0] notes = (SW[9] & done) ? (SW[7:0] | teclas_ps2) : 8'b0;
+
+    // ---------------------------------------------------------------------------------
+    // TECLADO PS/2: o receptor monta os codigos que o teclado manda (1C, F0...) e o tradutor
+    // transforma em um vetor de 8 notas (teclas_ps2), no mesmo formato das chaves.
+    // ---------------------------------------------------------------------------------
+    wire [7:0] codigo_ps2;
+    wire       pronto_ps2;
+    receptor_ps2 u_rx (.clk(CLOCK_50), .reset(reset), .ps2_clk(PS2_CLK), .ps2_dat(PS2_DAT),
+                       .codigo(codigo_ps2), .pronto(pronto_ps2));
+    tradutor_teclas u_tec (.clk(CLOCK_50), .reset(reset), .codigo(codigo_ps2), .pronto(pronto_ps2),
+                           .teclas(teclas_ps2));
+
+    // Diagnostico: o codigo do receptor so vale por 1 ciclo (pronto = 1). Este registrador guarda o
+    // ULTIMO codigo recebido para os LEDs poderem mostra-lo (SW8 ligada).
+    reg [7:0] ultimo_codigo;
+    always @(posedge CLOCK_50) begin
+        if (reset)           ultimo_codigo <= 8'h00;
+        else if (pronto_ps2) ultimo_codigo <= codigo_ps2;
+    end
 
     // Forma de onda: {KEY2 apertado, KEY1 apertado} vira um numero de 0 a 3
     // (0 seno, 1 quadrada, 2 serra, 3 triangular). ~ porque o botao apertado vale 0.
@@ -93,6 +120,6 @@ module de1_poly_top (
     // ---------------------------------------------------------------------------------
     // LEDS
     // ---------------------------------------------------------------------------------
-    assign LEDR = SW;                          // cada LED vermelho acompanha a chave embaixo dele
+    assign LEDR = SW[8] ? {2'b00, ultimo_codigo} : SW;   // normal: LED acompanha a chave; SW8 ligada: ultimo codigo do teclado
     assign LEDG = {6'b0, ack_err, done};       // LEDG1 = erro de ACK, LEDG0 = configurado; o resto apagado
 endmodule
