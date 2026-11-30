@@ -19,14 +19,20 @@
 //   Teclado PS/2: A S D F G H J K tocam as mesmas 8 notas (as chaves continuam funcionando junto)
 //   SW[8]    = diagnostico: ligada, os LEDs vermelhos mostram o ULTIMO CODIGO recebido do teclado
 //   SW[9]    = chave mestre: desligada, nada toca
-//   KEY[2:1] = forma de onda, lida enquanto os botoes estao APERTADOS:
-//              nenhum = seno, so KEY1 = quadrada, so KEY2 = dente de serra, os dois = triangular
+//   Teclado 1 2 3 4 = forma de onda (seno, quadrada, serra, triangular); fica escolhida ate trocar
+//   KEY[2:1] = forma de onda, lida enquanto os botoes estao APERTADOS (passa na frente do teclado):
+//              so KEY1 = quadrada, so KEY2 = dente de serra, os dois = triangular; nenhum = vale o teclado
 //   KEY[0]   = reset (apertar reinicia tudo, inclusive a configuracao do codec)
 //
 // LEDS:
 //   LEDR[9:0] = espelho das chaves SW (aceso = chave ligada); com SW[8] ligada, LEDR[7:0] = ultimo codigo do teclado
 //   LEDG[0]   = codec configurado (o I2C terminou)
 //   LEDG[1]   = erro de ACK no I2C (o codec nao respondeu a algum byte)
+//
+// DISPLAYS DE 7 SEGMENTOS:
+//   HEX0 = forma de onda em uso (1 seno, 2 quadrada, 3 serra, 4 triangular)
+//   HEX1 = quantas notas estao tocando agora (0 a 8)
+//   HEX2 e HEX3 = apagados
 //
 // Os botoes KEY da DE1 valem 0 quando apertados (ativos em 0); por isso aparecem com ~.
 // =====================================================================================
@@ -45,7 +51,11 @@ module de1_poly_top (
     input  wire        AUD_ADCLRCK,  // entrada de microfone: nao usada, so declarada para o pinout ficar completo
     input  wire        AUD_ADCDAT,   // idem
     input  wire        PS2_CLK,      // teclado PS/2: relogio (gerado pelo teclado; a placa so escuta)
-    input  wire        PS2_DAT       // teclado PS/2: dados
+    input  wire        PS2_DAT,      // teclado PS/2: dados
+    output wire [6:0]  HEX0,         // display 0 (o da direita): forma de onda
+    output wire [6:0]  HEX1,         // display 1: quantas notas tocando
+    output wire [6:0]  HEX2,         // display 2: apagado
+    output wire [6:0]  HEX3          // display 3 (o da esquerda): apagado
 );
     // ---------------------------------------------------------------------------------
     // RESET: KEY[0] passa por 2 flip-flops antes de ser usado (sincronizador).
@@ -106,9 +116,18 @@ module de1_poly_top (
         else if (pronto_ps2) ultimo_codigo <= codigo_ps2;
     end
 
-    // Forma de onda: {KEY2 apertado, KEY1 apertado} vira um numero de 0 a 3
-    // (0 seno, 1 quadrada, 2 serra, 3 triangular). ~ porque o botao apertado vale 0.
-    wire [1:0] wave  = {~KEY[2], ~KEY[1]};
+    // ---------------------------------------------------------------------------------
+    // FORMA DE ONDA (0 seno, 1 quadrada, 2 serra, 3 triangular), de duas fontes:
+    //   - teclado: o seletor_onda guarda a ultima escolhida pelas teclas 1 a 4;
+    //   - botoes: {KEY2 apertado, KEY1 apertado} (~ porque o botao apertado vale 0).
+    // Se algum botao estiver apertado, ele manda; senao, vale o teclado. Assim os botoes
+    // continuam funcionando como antes.
+    // ---------------------------------------------------------------------------------
+    wire [1:0] onda_teclado;
+    seletor_onda u_onda (.clk(CLOCK_50), .reset(reset), .codigo(codigo_ps2), .pronto(pronto_ps2),
+                         .onda(onda_teclado));
+    wire [1:0] botoes = {~KEY[2], ~KEY[1]};
+    wire [1:0] wave   = (botoes != 2'b00) ? botoes : onda_teclado;
 
     // ---------------------------------------------------------------------------------
     // NUCLEO DO SINTETIZADOR: gera as amostras das notas ligadas e as envia ao codec.
@@ -122,4 +141,20 @@ module de1_poly_top (
     // ---------------------------------------------------------------------------------
     assign LEDR = SW[8] ? {2'b00, ultimo_codigo} : SW;   // normal: LED acompanha a chave; SW8 ligada: ultimo codigo do teclado
     assign LEDG = {6'b0, ack_err, done};       // LEDG1 = erro de ACK, LEDG0 = configurado; o resto apagado
+
+    // ---------------------------------------------------------------------------------
+    // DISPLAYS: o que mostrar (numeros de 4 bits) e um display_7seg para cada um
+    // num_onda:  a onda vale 0 a 3, mas para quem le e mais natural 1 a 4, por isso o + 1.
+    // num_notas: soma os 8 bits de notes (cada bit 1 = uma nota tocando). O resultado vai
+    //            de 0 a 8; como a soma e guardada em 4 bits, cabe (4 bits vao ate 15).
+    // 15 nao e um digito, entao o display_7seg apaga tudo: e o que HEX2 e HEX3 recebem.
+    // ---------------------------------------------------------------------------------
+    wire [3:0] num_onda  = {2'b00, wave} + 4'd1;
+    wire [3:0] num_notas = notes[0] + notes[1] + notes[2] + notes[3]
+                         + notes[4] + notes[5] + notes[6] + notes[7];
+
+    display_7seg u_hex0 (.digito(num_onda),  .seg(HEX0));
+    display_7seg u_hex1 (.digito(num_notas), .seg(HEX1));
+    display_7seg u_hex2 (.digito(4'd15),     .seg(HEX2));   // apagado
+    display_7seg u_hex3 (.digito(4'd15),     .seg(HEX3));   // apagado
 endmodule
